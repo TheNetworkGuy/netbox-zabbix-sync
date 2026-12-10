@@ -17,6 +17,13 @@ from netbox_zabbix_sync.modules.api_clients import (
 )
 from netbox_zabbix_sync.modules.device import PhysicalDevice
 from netbox_zabbix_sync.modules.exceptions import JinjaRenderError, SyncError
+from netbox_zabbix_sync.modules.extensions.base_extension import (
+    BaseExtension,
+    ExtensionConfig,
+    Hooks,
+    SyncEndPayload,
+    run_hook,
+)
 from netbox_zabbix_sync.modules.host import Host
 from netbox_zabbix_sync.modules.host_creates import HostCreateQueue
 from netbox_zabbix_sync.modules.host_updates import HostUpdateQueue
@@ -86,6 +93,28 @@ class Sync:
             batch_size=self.config["zabbix_fetch_batch_size"],
         )
         self.journals = None
+
+    def register_extensions(self, extensions: list[ExtensionConfig]):
+        self._extensions: dict[str, BaseExtension] = {}
+        for extension_config in extensions:
+            if extension_config is not None:
+                # Remove the extension from the registry if it is not enabled
+                if not extension_config.enabled:
+                    self._extensions.pop(extension_config.name, None)
+                else:
+                    self._extensions[extension_config.name] = (
+                        extension_config.extension(self)
+                    )  # ty: ignore[invalid-argument-type]
+
+        if self._extensions:
+            self.logger.info(
+                "Registered extensions: %s",
+                [ext.__class__.__name__ for ext in self._extensions.values()],
+            )
+
+    @property
+    def extensions(self) -> list[BaseExtension]:
+        return list(self._extensions.values())
 
     def _combine_filters(self, config_filter, method_filter):
         """
@@ -535,6 +564,17 @@ class Sync:
             [*self._linked_hostids(netbox_vms), *self._linked_hostids(netbox_devices)]
         )
 
+        run_hook(
+            Hooks.SYNC_START,
+            {
+                "zabbix_groups": zabbix_groups,
+                "zabbix_templates": zabbix_templates,
+                "zabbix_proxies": zabbix_proxies,
+                "zabbix_proxygroups": zabbix_proxygroups,
+            },
+            self.extensions,
+        )
+
         for nb_vm in netbox_vms:
             try:
                 vm = VirtualMachine(
@@ -668,4 +708,15 @@ class Sync:
         self.host_updates.flush()
         self.journals.flush()
         self._object_cache(enabled=False)
+
+        run_hook(
+            Hooks.SYNC_END,
+            SyncEndPayload(
+                zabbix_groups=zabbix_groups,
+                zabbix_templates=zabbix_templates,
+                zabbix_proxies=zabbix_proxy_list,
+            ),
+            self.extensions,
+        )
+
         return True
