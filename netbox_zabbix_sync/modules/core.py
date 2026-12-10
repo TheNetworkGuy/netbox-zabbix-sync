@@ -1,6 +1,7 @@
 """Core component of the sync process"""
 
 import ssl
+from collections.abc import Mapping
 from logging import DEBUG, Logger
 from os import environ
 from pprint import pformat
@@ -93,18 +94,25 @@ class Sync:
             batch_size=self.config["zabbix_fetch_batch_size"],
         )
         self.journals = None
-
-    def register_extensions(self, extensions: list[ExtensionConfig]):
         self._extensions: dict[str, BaseExtension] = {}
-        for extension_config in extensions:
-            if extension_config is not None:
-                # Remove the extension from the registry if it is not enabled
-                if not extension_config.enabled:
-                    self._extensions.pop(extension_config.name, None)
-                else:
-                    self._extensions[extension_config.name] = (
-                        extension_config.extension(self)
-                    )  # ty: ignore[invalid-argument-type]
+
+    def register_extensions(self, extensions: Mapping[str, ExtensionConfig]):
+        """
+        Register extensions, replacing any registered before.
+
+        :param extensions: Extensions by the key of their settings in the
+            "extensions" config, which is the module they were loaded from
+            (see load_extensions). Each extension gets the settings under its key.
+        """
+        settings = self.config.get("extensions") or {}
+        self._extensions = {}
+        for key, extension_config in extensions.items():
+            if not extension_config.enabled:
+                continue
+            self._extensions[key] = extension_config.extension(
+                self,  # ty: ignore[invalid-argument-type]
+                settings.get(key) or {},
+            )
 
         if self._extensions:
             self.logger.info(

@@ -1,15 +1,11 @@
 import argparse
 import logging
-from importlib import import_module
 from importlib.metadata import PackageNotFoundError, version
-from os import environ, sync
+from os import environ
 
 from netbox_zabbix_sync.modules.core import Sync
 from netbox_zabbix_sync.modules.exceptions import EnvironmentVarError
-from netbox_zabbix_sync.modules.extensions.base_extension import (
-    BaseExtension,
-    ExtensionConfig,
-)
+from netbox_zabbix_sync.modules.extensions.base_extension import load_extensions
 from netbox_zabbix_sync.modules.logging import get_logger, set_log_levels, setup_logger
 from netbox_zabbix_sync.modules.settings import load_config
 
@@ -192,21 +188,7 @@ def main(arguments):
             "*EXPERIMENTAL* Features have been enabled, see https://github.com/TheNetworkGuy/netbox-zabbix-sync/wiki/Experimental-Features for more information."
         )
 
-    extensions: list[str] = config.get("extensions", [])
-    extensions_instances: list[ExtensionConfig] = []
-
-    for extension in extensions:
-        try:
-            module = import_module(extension)
-            extension_config: ExtensionConfig | None = getattr(
-                module, "extension_config", None
-            )
-            if extension_config is not None and extension_config.enabled:
-                extensions_instances.append(extension_config)
-        except Exception:
-            logger.exception("Failed to load extension %s", extension)
-
-    syncer.register_extensions(extensions_instances)
+    syncer.register_extensions(load_extensions(config.get("extensions") or {}, logger))
 
     syncer.start()
     syncer.logout()

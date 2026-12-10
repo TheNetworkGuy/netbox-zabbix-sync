@@ -1,6 +1,7 @@
 from abc import ABC, abstractmethod
 from collections.abc import Callable, Iterable, Sequence
 from dataclasses import dataclass
+from importlib import import_module
 from logging import Logger
 from types import NoneType
 from typing import Any, Final, cast
@@ -94,12 +95,14 @@ class BaseExtension(ABC):
     __config: dict[str, Any]
     __logger: "Logger"
 
-    def __init__(self, sync: "Sync"):
+    def __init__(self, sync: "Sync", settings: dict[str, Any] | None = None):
+        """
+        :param sync: The sync this extension is part of.
+        :param settings: This extension's settings from the "extensions" config.
+        """
         self.__zabbix = sync.zabbix
         self.__netbox = sync.netbox
-        self.__config = sync.config.get("extensions", {}).get(
-            self.__class__.__module__, {}
-        )
+        self.__config = settings if settings is not None else {}
         self.__logger = sync.logger
 
     @property
@@ -149,3 +152,32 @@ class ExtensionConfig:
     name: str
     enabled: bool = True
     extension: type[BaseExtension]
+
+
+def load_extensions(
+    modules: Iterable[str], logger: "Logger"
+) -> dict[str, ExtensionConfig]:
+    """
+    Import extensions by module name, as listed in the "extensions" config.
+
+    Each module provides its ExtensionConfig as ``extension_config``. The
+    result is keyed by module name, which is also the key of the extension's
+    settings, so it can be passed to ``Sync.register_extensions`` as it is.
+    Modules that fail to import or provide no ``extension_config`` are logged
+    and skipped.
+    """
+    loaded: dict[str, ExtensionConfig] = {}
+    for module_name in modules:
+        try:
+            module = import_module(module_name)
+        except Exception:
+            logger.exception("Failed to load extension %s", module_name)
+            continue
+        extension_config = getattr(module, "extension_config", None)
+        if not isinstance(extension_config, ExtensionConfig):
+            logger.error(
+                "Extension %s has no 'extension_config' to load it with.", module_name
+            )
+            continue
+        loaded[module_name] = extension_config
+    return loaded
