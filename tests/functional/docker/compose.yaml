@@ -102,6 +102,8 @@ services:
       # The supported PG range differs per Zabbix release; without this a
       # single pinned postgres image cannot serve the whole matrix.
       ZBX_ALLOW_UNSUPPORTED_DB_VERSIONS: "1"
+      ZBX_CACHESIZE: 256M
+      ZBX_VALUECACHESIZE: 256M
 
   zabbix-web:
     image: docker.io/zabbix/zabbix-web-nginx-pgsql:${ZABBIX_TAG:-alpine-7.0-latest}

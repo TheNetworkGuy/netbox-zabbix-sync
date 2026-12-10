@@ -1,6 +1,8 @@
 """Tests for the core sync module."""
 
+import sys
 import unittest
+from types import ModuleType
 from typing import ClassVar
 from unittest.mock import MagicMock, patch
 
@@ -8,6 +10,11 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from zabbix_utils import APIRequestError
 
 from netbox_zabbix_sync.modules.core import Sync
+from netbox_zabbix_sync.modules.extensions.base_extension import (
+    BaseExtension,
+    ExtensionConfig,
+    load_extensions,
+)
 from tests.fakes import FakeNetBox, connect, netbox_mock, zabbix_host, zabbix_mock
 
 # A VM only gets templates from its config context, so one without this is
@@ -1505,3 +1512,76 @@ class TestRoleTraversal(unittest.TestCase):
         zabbix.hostgroup.create.assert_not_called()
         groups = zabbix.host.create.call_args.kwargs["groups"]
         self.assertEqual(groups, [{"groupid": "1"}])
+
+
+class RecordingExtension(BaseExtension):
+    """An extension that only keeps the settings it was given."""
+
+    @property
+    def hooks(self):
+        return []
+
+    @property
+    def settings(self):
+        return self._config
+
+
+class TestExtensionLoading(unittest.TestCase):
+    """Extensions are loaded by module name and get the settings under it."""
+
+    def setUp(self):
+        self.logger = MagicMock()
+
+    def _module(self, name: str, enabled: bool = True) -> ModuleType:
+        module = ModuleType(name)
+        config = ExtensionConfig(
+            name="recording", extension=RecordingExtension, enabled=enabled
+        )
+        setattr(module, "extension_config", config)  # noqa: B010
+        return module
+
+    def test_extensions_get_the_settings_under_their_module_name(self):
+        """Also when the class lives in a submodule of the loaded package."""
+        modules = {
+            "ext.one": self._module("ext.one"),
+            "ext.two": self._module("ext.two"),
+        }
+        syncer = Sync(
+            config={"extensions": {"ext.one": {"A": 1}, "ext.two": None}},
+            logger=self.logger,
+        )
+
+        with patch.dict(sys.modules, modules):
+            syncer.register_extensions(
+                load_extensions(syncer.config["extensions"], self.logger)
+            )
+
+        settings = [
+            ext.settings
+            for ext in syncer.extensions
+            if isinstance(ext, RecordingExtension)
+        ]
+        self.assertEqual(settings, [{"A": 1}, {}])
+
+    def test_disabled_extension_is_not_registered(self):
+        syncer = Sync(config={"extensions": {"ext.off": {}}}, logger=self.logger)
+
+        with patch.dict(sys.modules, {"ext.off": self._module("ext.off", False)}):
+            syncer.register_extensions(load_extensions(["ext.off"], self.logger))
+
+        self.assertEqual(syncer.extensions, [])
+
+    def test_unloadable_modules_are_logged_and_skipped(self):
+        modules = {
+            "ext.empty": ModuleType("ext.empty"),
+            "ext.ok": self._module("ext.ok"),
+        }
+
+        with patch.dict(sys.modules, modules):
+            loaded = load_extensions(
+                ["ext.missing", "ext.empty", "ext.ok"], self.logger
+            )
+
+        self.assertEqual(list(loaded), ["ext.ok"])
+        self.logger.exception.assert_called_once()
+        self.logger.error.assert_called_once()
