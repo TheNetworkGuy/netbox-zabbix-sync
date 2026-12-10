@@ -507,7 +507,7 @@ class Sync:
                         device.name,
                     )
                     continue
-                if device.is_cluster() and self.config["clustering"]:
+                if device.is_cluster() and device.manage_cluster():
                     if device.promote_primary_device():
                         self.logger.info(
                             "Host %s: is part of cluster and primary.", device.name
