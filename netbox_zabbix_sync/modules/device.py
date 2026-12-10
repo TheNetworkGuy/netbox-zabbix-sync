@@ -117,3 +117,25 @@ class PhysicalDevice(Host):
             "info", f"Took over Zabbix host {zabbix_id} from {former.name}"
         )
         return True
+
+    def manage_cluster(self) -> bool:
+        """
+        Decide if we need to apply clustering logic on the device.
+        """
+        # inherit global settings
+        manage = self.config["clustering"]
+        # check if this host has an overrride set in config_context
+        if "zabbix" in self.config_context and isinstance(
+            self.config_context["zabbix"], dict
+        ):
+            if "clustering" in self.config_context["zabbix"] and isinstance(
+                self.config_context["zabbix"]["clustering"], bool
+            ):
+                manage = self.config_context["zabbix"]["clustering"]
+            elif "clustering" in self.config_context["zabbix"]:
+                self.logger.warning(
+                    "Host %s: clustering configuration in config_context is not valid, using global setting of '%s' instead.",
+                    self.name,
+                    self.config["clustering"],
+                )
+        return manage
