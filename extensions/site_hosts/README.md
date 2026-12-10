@@ -20,7 +20,10 @@ extensions = {
             "tags": {"site": "{{ site.name }}", "role": ["dummy", "site"]},
             "macros": {
                 "{$SITE.ID}": "{{ site.id }}",
-                "{$SITE.FACILITY}": {"value": "{{ site.facility }}", "description": "Facility"},
+                "{$SITE.FACILITY}": {
+                    "value": "{{ site.facility }}",
+                    "description": "Facility",
+                },
             },
             "inventory": {
                 "location_lat": "{{ site.latitude }}",
