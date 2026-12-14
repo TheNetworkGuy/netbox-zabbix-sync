@@ -150,7 +150,7 @@ class Host(ABC):
             self.visible_name = str(self.nb.name).strip()
             self.use_visible_name = True
             self.logger.info(
-                "Host %s contains special characters."
+                "Host %s contains special characters. "
                 "Using '%s' as name for the NetBox object and using '%s' as visible name in Zabbix.",
                 self.visible_name,
                 self.name,
