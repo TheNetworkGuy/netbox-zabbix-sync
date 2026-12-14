@@ -219,7 +219,6 @@ class SiteHost:
                 changes["inventory"] = self.inventory
         return changes
 
-
 class SiteHostExtension(BaseExtension):
     """Creates and updates a Zabbix host for every NetBox site."""
 
@@ -246,6 +245,14 @@ class SiteHostExtension(BaseExtension):
             self._sync_host(host, existing.get(host.host), groupids, templateids)
         self._logger.info("Finished processing %d site host(s).", len(hosts))
 
+    def _site_group_traversed(self, group_obj: Record) -> str:
+        path = []
+        while group_obj:
+            path.insert(0, group_obj.name)
+            group_obj = group_obj.parent
+        return "/".join(path)
+
+
     def _site_hosts(self) -> list[SiteHost]:
         """Render the mapping for every site, skipping sites that fail."""
         environment = jinja_environment()
@@ -255,7 +262,7 @@ class SiteHostExtension(BaseExtension):
                 mapping = render(
                     self.settings.mapping,
                     environment,
-                    {"site": site, "nb": self._netbox},
+                    {"site": site, "site_group_traversed": self._site_group_traversed(site.group), "nb": self._netbox},
                 )
                 host = SiteHost.from_mapping(site, mapping)
             except (TemplateError, ValueError) as e:
