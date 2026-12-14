@@ -4,7 +4,11 @@ All of the Zabbix Usermacro related configuration
 
 from logging import getLogger
 
-from netbox_zabbix_sync.modules.tools import field_mapper, remove_duplicates
+from netbox_zabbix_sync.modules.tools import (
+    field_mapper,
+    get_config_context_key,
+    remove_duplicates,
+)
 
 
 class ZabbixTags:
@@ -111,12 +115,9 @@ class ZabbixTags:
                     tags.append(t)
 
         # Parse NetBox config context for tags
-        if (
-            "zabbix" in self.nb.config_context
-            and "tags" in self.nb.config_context["zabbix"]
-            and isinstance(self.nb.config_context["zabbix"]["tags"], list)
-        ):
-            for tag in self.nb.config_context["zabbix"]["tags"]:
+        context_tags = get_config_context_key(self.nb.config_context, "tags")
+        if isinstance(context_tags, list):
+            for tag in context_tags:
                 if isinstance(tag, dict):
                     for tagname, value in tag.items():
                         t = self.render_tag(tagname, value)

@@ -6,6 +6,8 @@ from datetime import datetime
 from logging import getLogger
 from re import findall as re_findall
 
+from netbox_zabbix_sync.modules.tools import get_config_context_key
+
 
 class Description:
     """
@@ -90,10 +92,9 @@ class Description:
         """
         Checks if the description is mentioned in the config context.
         """
-        zabbix_config = self.netbox_object.config_context.get("zabbix")
-        if zabbix_config and "description" in zabbix_config:
-            return zabbix_config["description"]
-        return False
+        return get_config_context_key(
+            self.netbox_object.config_context, "description", False
+        )
 
     def generate(self):
         """

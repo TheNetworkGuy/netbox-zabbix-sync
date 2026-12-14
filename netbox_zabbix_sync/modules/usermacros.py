@@ -5,7 +5,11 @@ All of the Zabbix Usermacro related configuration
 from logging import getLogger
 from re import match
 
-from netbox_zabbix_sync.modules.tools import field_mapper, sanatize_log_output
+from netbox_zabbix_sync.modules.tools import (
+    field_mapper,
+    get_config_context_key,
+    sanatize_log_output,
+)
 
 MAX_VALUE_SIZE = 2048
 
@@ -125,13 +129,10 @@ class ZabbixUsermacros:
                 if m:
                     macros.append(m)
         # Parse NetBox config context for usermacros
-        if (
-            "zabbix" in self.nb.config_context
-            and "usermacros" in self.nb.config_context["zabbix"]
+        if context_macros := get_config_context_key(
+            self.nb.config_context, "usermacros"
         ):
-            for macro, properties in self.nb.config_context["zabbix"][
-                "usermacros"
-            ].items():
+            for macro, properties in context_macros.items():
                 m = self.render_macro(macro, properties)
                 if m:
                     macros.append(m)

@@ -9,6 +9,7 @@ from netbox_zabbix_sync.modules.exceptions import (
     SyncInventoryError,
 )
 from netbox_zabbix_sync.modules.host import Host
+from netbox_zabbix_sync.modules.tools import get_config_context_key
 
 
 class PhysicalDevice(Host):
@@ -123,19 +124,15 @@ class PhysicalDevice(Host):
         Decide if we need to apply clustering logic on the device.
         """
         # inherit global settings
-        manage = self.config["clustering"]
-        # check if this host has an overrride set in config_context
-        if "zabbix" in self.config_context and isinstance(
-            self.config_context["zabbix"], dict
-        ):
-            if "clustering" in self.config_context["zabbix"] and isinstance(
-                self.config_context["zabbix"]["clustering"], bool
-            ):
-                manage = self.config_context["zabbix"]["clustering"]
-            elif "clustering" in self.config_context["zabbix"]:
-                self.logger.warning(
-                    "Host %s: clustering configuration in config_context is not valid, using global setting of '%s' instead.",
-                    self.name,
-                    self.config["clustering"],
-                )
+        manage: bool = self.config["clustering"]
+        # check if this host has an override set in config_context
+        clustering = get_config_context_key(self.config_context, "clustering")
+        if isinstance(clustering, bool):
+            manage = clustering
+        elif clustering is not None:
+            self.logger.warning(
+                "Host %s: clustering configuration in config_context is not valid, using global setting of '%s' instead.",
+                self.name,
+                self.config["clustering"],
+            )
         return manage
