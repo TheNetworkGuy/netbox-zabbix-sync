@@ -147,11 +147,11 @@ class Host(ABC):
         self.use_visible_name = False
         if not search("^[a-zA-Z0-9 _-]+$", self.name):
             self.name = f"NETBOX_ID{self.id}"
-            self.visible_name = self.nb.name
+            self.visible_name = str(self.nb.name).strip()
             self.use_visible_name = True
             self.logger.info(
                 "Host %s contains special characters."
-                "Using %s as name for the NetBox object and using %s as visible name in Zabbix.",
+                "Using '%s' as name for the NetBox object and using '%s' as visible name in Zabbix.",
                 self.visible_name,
                 self.name,
                 self.visible_name,
