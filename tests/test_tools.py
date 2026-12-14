@@ -9,6 +9,7 @@ from netbox_zabbix_sync.modules.tools import (
     cf_to_string,
     choice_value,
     field_mapper,
+    get_config_context_key,
     jinjafy_config_context,
     sanatize_log_output,
 )
@@ -374,3 +375,36 @@ class TestBuildPath:
             region("Leaf", 2, "North"),
         ]
         assert build_path("Leaf", records) == ["EU", "North", "Leaf"]
+
+
+class TestGetConfigContextKey:
+    @pytest.mark.parametrize(
+        ("config_context", "path", "expected"),
+        [
+            ({"zabbix": {"clustering": True}}, "clustering", True),
+            ({"zabbix": {"clustering": False}}, "clustering", False),
+            ({"zabbix": {"ipmi": {"username": "admin"}}}, "ipmi.username", "admin"),
+            ({"zabbix": {"templates": ["a", "b"]}}, "templates", ["a", "b"]),
+            ({"zabbix": {"description": ""}}, "description", ""),
+        ],
+    )
+    def test_returns_value(self, config_context, path, expected):
+        assert get_config_context_key(config_context, path) == expected
+
+    @pytest.mark.parametrize(
+        ("config_context", "path"),
+        [
+            ({}, "clustering"),
+            ({"zabbix": {}}, "clustering"),
+            ({"zabbix": None}, "clustering"),
+            ({"zabbix": "not a dict"}, "clustering"),
+            ({"zabbix": {"clustering": None}}, "clustering"),
+            ({"zabbix": {"ipmi": {}}}, "ipmi.username"),
+            ({"zabbix": {"ipmi": "admin"}}, "ipmi.username"),
+            ({"zabbix": {"ipmi": ["username"]}}, "ipmi.username"),
+            ({"other": {"clustering": True}}, "clustering"),
+        ],
+    )
+    def test_returns_default_when_missing(self, config_context, path):
+        assert get_config_context_key(config_context, path) is None
+        assert get_config_context_key(config_context, path, "fallback") == "fallback"
