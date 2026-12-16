@@ -274,9 +274,142 @@ def test_turning_oob_sync_off_does_not_remove_an_in_use_interface(
     run_sync(device.name, oob_sync=True)
     assert len(zabbix_host(device.name)["interfaces"]) == MAIN_AND_OOB
 
-    run_sync(device.name, oob_sync=False)
+    errors = run_sync(device.name, oob_sync=False)
 
     host = zabbix_host(device.name)
     assert len(host["interfaces"]) == MAIN_AND_OOB, "Zabbix started allowing the delete"
+    # The deletion was attempted and refused for the reason above, not for
+    # any other: an error of any kind leaves the interface in place too.
+    assert any(
+        "while removing an interface" in m and "linked to item" in m for m in errors
+    ), errors
     # The host itself is intact: the failed delete cost nothing else.
     assert interface_by_type(host, SNMP_INTERFACE_TYPE)["ip"] == strip_ip_mask(V4)
+
+
+# ---------------------------------------------------------------------------
+# Changing the interfaces of a host that already exists.
+#
+# Everything above syncs a device once, which only ever runs host.create. An
+# existing host takes a different path -- consistency_check -- which is the one
+# every sync after the first runs, and the one that broke on Zabbix 8.0 when
+# hostinterface.create/update/delete were removed.
+# ---------------------------------------------------------------------------
+
+IPMI_OOB_CONTEXT = {
+    "zabbix": {
+        "oob_interface_type": 3,
+        "ipmi": {"username": "bmc-user", "password": "bmc-pass"},
+    }
+}
+
+
+def bound_interfaces(zapi, host: dict) -> set[str]:
+    """The interfaceids the host's items are bound to."""
+    items = zapi.item.get(hostids=host["hostid"], output=["interfaceid"])
+    return {item["interfaceid"] for item in items} - {"0"}
+
+
+def test_changed_address_updates_the_interface_in_place(
+    nb, zapi, device_factory, run_sync, zabbix_host
+):
+    """A new address in NetBox moves the existing Zabbix interface.
+
+    In place is the point: the interfaceid stays, so every item bound to it
+    stays bound. Replacing the interface instead would either be refused by
+    Zabbix (items are linked to it) or unbind the items.
+    """
+    device = device_factory(address=V4)
+    run_sync(device.name)
+    before = zabbix_host(device.name)
+    (interface,) = before["interfaces"]
+    assert bound_interfaces(zapi, before) == {interface["interfaceid"]}, (
+        "precondition: the template's items are bound to the interface"
+    )
+
+    moved = "10.44.0.2/24"
+    ip = nb.ipam.ip_addresses.get(device.primary_ip4.id)
+    ip.address = moved
+    ip.save()
+    run_sync(device.name)
+
+    after = zabbix_host(device.name)
+    (updated,) = after["interfaces"]
+    assert updated["ip"] == strip_ip_mask(moved)
+    assert updated["interfaceid"] == interface["interfaceid"]
+    assert bound_interfaces(zapi, after) == {interface["interfaceid"]}
+
+
+def test_changed_port_updates_the_interface_in_place(
+    device_factory, run_sync, zabbix_host
+):
+    """Same as the address, for a value that comes from config context."""
+    device = device_factory(
+        address=V4,
+        config_context={
+            "zabbix": {
+                "interface_type": 2,
+                "interface_port": 161,
+                "snmp": {"version": 2, "community": "public"},
+            }
+        },
+    )
+    run_sync(device.name)
+    (interface,) = zabbix_host(device.name)["interfaces"]
+
+    device.local_context_data = {
+        "zabbix": {
+            "interface_type": 2,
+            "interface_port": 1161,
+            "snmp": {"version": 2, "community": "private"},
+        }
+    }
+    device.save()
+    run_sync(device.name)
+
+    (updated,) = zabbix_host(device.name)["interfaces"]
+    assert updated["interfaceid"] == interface["interfaceid"]
+    assert updated["port"] == "1161"
+    assert updated["details"]["community"] == "private"
+
+
+def test_turning_oob_sync_on_adds_an_interface_to_an_existing_host(
+    device_factory, run_sync, zabbix_host
+):
+    """The OOB interface is added beside the main one, which is kept as is."""
+    oob = "10.44.9.7/24"
+    device = device_factory(
+        address=V4, oob_address=oob, config_context=IPMI_OOB_CONTEXT
+    )
+    run_sync(device.name, oob_sync=False)
+    (main,) = zabbix_host(device.name)["interfaces"]
+
+    run_sync(device.name, oob_sync=True)
+
+    host = zabbix_host(device.name)
+    assert len(host["interfaces"]) == MAIN_AND_OOB
+    assert interface_by_type(host, IPMI_INTERFACE_TYPE)["ip"] == strip_ip_mask(oob)
+    assert interface_by_type(host, main["type"])["interfaceid"] == main["interfaceid"]
+
+
+def test_turning_oob_sync_off_removes_an_unused_interface(
+    zapi, device_factory, run_sync, zabbix_host
+):
+    """The counterpart of the in-use case above: with no item bound to the OOB
+    interface, Zabbix allows the deletion and the interface goes."""
+    device = device_factory(
+        address=V4, oob_address="10.44.9.8/24", config_context=IPMI_OOB_CONTEXT
+    )
+    run_sync(device.name, oob_sync=True)
+    host = zabbix_host(device.name)
+    ipmi = interface_by_type(host, IPMI_INTERFACE_TYPE)
+    assert ipmi["interfaceid"] not in bound_interfaces(zapi, host), (
+        "precondition: no item is bound to the IPMI interface"
+    )
+
+    run_sync(device.name, oob_sync=False)
+
+    host = zabbix_host(device.name)
+    assert len(host["interfaces"]) == 1
+    assert host["interfaces"][0]["ip"] == strip_ip_mask(V4)
+    assert host["interfaces"][0]["type"] != IPMI_INTERFACE_TYPE

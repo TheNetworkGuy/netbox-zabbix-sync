@@ -6,6 +6,7 @@ nothing may connect to anything at import time.
 """
 
 import contextlib
+import logging
 import os
 from ipaddress import ip_interface
 from itertools import count
@@ -38,6 +39,22 @@ BASE_CONFIG = {
 # None is a meaningful value rather than an absence -- vm_factory's config
 # context being the case that needs it.
 UNSET = object()
+
+# How Zabbix answers a call to an API method it does not have, as zabbix_utils
+# words the resulting APIRequestError.
+UNKNOWN_METHOD = "Method not found"
+
+
+class _RecordErrors(logging.Handler):
+    """Collects the error messages the sync logs while it runs."""
+
+    def __init__(self):
+        super().__init__(level=logging.ERROR)
+        self.messages: list[str] = []
+
+    def emit(self, record):
+        self.messages.append(record.getMessage())
+
 
 # NetBox rejects a duplicate address in the global table, so every device and VM
 # needs its own even when the test does not care what it is. 10.128/9 is left
@@ -512,12 +529,28 @@ def sync_runner(
         # probe -- is noise to `netbox_requests`, whose contract is the traffic
         # of the sync itself.
         _netbox_recording.clear()
+        errors = _RecordErrors()
+        # On the root logger: not every module logs under the sync's own name.
+        sync_logger = logging.getLogger()
+        sync_logger.addHandler(errors)
         try:
             # Sync.start() catches SyncError per host and still returns truthy,
             # so its return value proves nothing. Assert on end state instead.
             syncer.start(device_filter=device_filter, vm_filter=vm_filter)
         finally:
+            sync_logger.removeHandler(errors)
             syncer.logout()
+        # Checked for every sync, whatever the test asserts: a call to an API
+        # method this Zabbix release does not have is always a bug in the sync,
+        # never an expected outcome. Without this, a test that expects some
+        # Zabbix call to fail (an in-use interface refusing deletion, say)
+        # passes just as well when the method itself no longer exists, which is
+        # how Zabbix 8.0 dropping hostinterface.create/update/delete went unseen.
+        unknown = [m for m in errors.messages if UNKNOWN_METHOD in m]
+        assert not unknown, (
+            f"Sync called a Zabbix API method that does not exist: {unknown}"
+        )
+        return errors.messages
 
     return _run
 
@@ -527,7 +560,7 @@ def run_sync(sync_runner):
     """Run the real Sync, scoped to one device."""
 
     def _run(device_name: str, **overrides):
-        sync_runner(device_filter={"name": device_name}, **overrides)
+        return sync_runner(device_filter={"name": device_name}, **overrides)
 
     return _run
 
@@ -548,7 +581,7 @@ def run_vm_sync(sync_runner):
     """
 
     def _run(vm_name: str, **overrides):
-        sync_runner(
+        return sync_runner(
             device_filter=NO_DEVICES,
             vm_filter={"name": vm_name},
             **{"sync_vms": True, **overrides},
