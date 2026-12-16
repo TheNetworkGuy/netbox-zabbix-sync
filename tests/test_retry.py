@@ -66,8 +66,8 @@ class TestZabbixRetryDecisions(unittest.TestCase):
         self.sleep = sleep.start()
         self.addCleanup(sleep.stop)
 
-    def call(self, method: str = "host.get"):
-        return self.api.send_api_request(method, {}, need_auth=False)
+    def call(self, method: str = "host.get", params: dict | None = None):
+        return self.api.send_api_request(method, params or {}, need_auth=False)
 
     def test_success_needs_no_retry(self):
         self.send.return_value = OK
@@ -107,7 +107,7 @@ class TestZabbixRetryDecisions(unittest.TestCase):
 
     def test_5xx_not_retried_for_create_and_delete(self):
         """Zabbix may have processed the request, so a retry could fail falsely."""
-        for method in ("host.create", "hostinterface.delete"):
+        for method in ("host.create", "hostgroup.delete"):
             with self.subTest(method=method):
                 self.send.reset_mock()
                 self.send.side_effect = [http_error(503), OK]
@@ -119,6 +119,23 @@ class TestZabbixRetryDecisions(unittest.TestCase):
         self.send.side_effect = [http_error(503), OK]
         with self.assertLogs("NetBox-Zabbix-sync"):
             self.assertEqual(self.call("host.update"), OK)
+
+    def test_5xx_not_retried_for_host_update_creating_an_interface(self):
+        """Zabbix 8.0 creates interfaces through host.update: an entry without
+        an interfaceid is a create, and a resend could add it twice."""
+        params = {"hostid": "1", "interfaces": [{"interfaceid": "7"}, {"type": 2}]}
+        self.send.side_effect = [http_error(503), OK]
+        with self.assertRaises(ProcessingError):
+            self.call("host.update", params)
+        self.assertEqual(self.send.call_count, 1)
+
+    def test_5xx_retried_for_host_update_changing_existing_interfaces(self):
+        """Updating or removing interfaces by interfaceid is safe to resend."""
+        params = {"hostid": "1", "interfaces": [{"interfaceid": "7", "ip": "1.2.3.4"}]}
+        self.send.side_effect = [http_error(503), OK]
+        with self.assertLogs("NetBox-Zabbix-sync"):
+            self.assertEqual(self.call("host.update", params), OK)
+        self.assertEqual(self.send.call_count, 2)
 
     def test_connect_errors_retried_for_any_method(self):
         """The request never reached Zabbix, so even create is safe to resend."""

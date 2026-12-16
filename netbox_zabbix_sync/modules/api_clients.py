@@ -88,16 +88,35 @@ CONNECT_ERRORS = (ConnectionRefusedError, socket.gaierror, TimeoutError)
 NON_IDEMPOTENT_SUFFIXES = (".create", ".delete")
 
 
-def is_idempotent(method: str) -> bool:
-    """Return True if the Zabbix API method can safely be sent more than once."""
-    return not method.endswith(NON_IDEMPOTENT_SUFFIXES)
+def creates_host_interface(method: str, params: dict | None) -> bool:
+    """Return True if this is a host.update that creates a host interface.
+
+    Since Zabbix 8.0 removed hostinterface.create, interfaces are created by
+    listing them without an interfaceid in host.update. A retry after a lost
+    response would try to create the interface again, just like a .create.
+    Updating or removing interfaces through host.update is safe to resend.
+    """
+    if method != "host.update" or not isinstance(params, dict):
+        return False
+    interfaces = params.get("interfaces") or []
+    return any("interfaceid" not in interface for interface in interfaces)
 
 
-def retry_reason(error: BaseException | None, method: str) -> str | None:
+def is_idempotent(method: str, params: dict | None = None) -> bool:
+    """Return True if the Zabbix API request can safely be sent more than once."""
+    return not (
+        method.endswith(NON_IDEMPOTENT_SUFFIXES)
+        or creates_host_interface(method, params)
+    )
+
+
+def retry_reason(
+    error: BaseException | None, method: str, params: dict | None = None
+) -> str | None:
     """Return why a failed Zabbix request may be retried, or None if it may not."""
     if not isinstance(error, TRANSIENT_ERROR_TYPES):
         return None
-    idempotent = is_idempotent(method)
+    idempotent = is_idempotent(method, params)
     if not isinstance(error, ProcessingError):
         # Raw OSError / HTTPException: zabbix_utils does not wrap errors raised
         # while waiting for or reading the response (read timeout, connection
@@ -138,14 +157,16 @@ class RetryingZabbixAPI(ZabbixAPI):
             logger.warning(
                 "Zabbix API call %s failed (%s). Retrying in %ss (retry %d of %d).",
                 method,
-                retry_reason(error, method),
+                retry_reason(error, method, params),
                 retry_state.upcoming_sleep,
                 retry_state.attempt_number,
                 HTTP_RETRIES,
             )
 
         retryer = Retrying(
-            retry=retry_if_exception(lambda e: retry_reason(e, method) is not None),
+            retry=retry_if_exception(
+                lambda e: retry_reason(e, method, params) is not None
+            ),
             stop=stop_after_attempt(HTTP_RETRIES + 1),
             # Waits 1s, then 2s. (urllib3 on the NetBox side waits 0s, then 2s.)
             wait=wait_exponential(multiplier=HTTP_BACKOFF_FACTOR),

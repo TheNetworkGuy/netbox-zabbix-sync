@@ -1114,7 +1114,6 @@ class Host(ABC):
         if interfaces:
             upd_ints = []
             add_ints = []
-            del_ints = False
             for interface in interfaces:
                 z_interface = list(
                     filter(
@@ -1165,110 +1164,16 @@ class Host(ABC):
                         updates["interfaceid"] = z_interface["interfaceid"]
                         upd_ints.append(updates)
 
-            # if we have more interfaces in Zabbix than we expect from netbox,
-            # we'll need to remove some.
-            if len(host["interfaces"]) + len(add_ints) > len(interfaces):
-                del_ints = True
+            # Interfaces found in Zabbix but not in NetBox need to be removed.
+            wanted_ids = {i["interfaceid"] for i in interfaces if "interfaceid" in i}
+            del_ints = [
+                z_int
+                for z_int in host["interfaces"]
+                if z_int["interfaceid"] not in wanted_ids
+            ]
 
             if upd_ints or add_ints or del_ints:
-                # Push changed interface settings
-                for updates in upd_ints:
-                    # If interface updates have been found: push to Zabbix
-                    self.logger.info(
-                        "Host %s: Interface %s OUT of sync.",
-                        self.name,
-                        updates["interfaceid"],
-                    )
-                    if "type" in updates:
-                        # Changing interface type not supported. Raise exception.
-                        e = (
-                            f"Host {self.name}: Changing interface type to "
-                            f"{updates['type']} is not supported."
-                        )
-                        self.logger.error(e)
-                        raise InterfaceConfigError(e)
-                    try:
-                        # API call to Zabbix
-                        self.zabbix.hostinterface.update(updates)
-                        log_msg = (
-                            f"Host {self.name}: Updated interface "
-                            f"with data {sanatize_log_output(updates)}."
-                        )
-                        self.logger.info(log_msg)
-                        self.create_journal_entry("info", log_msg)
-                    except APIRequestError as e:
-                        msg = f"Zabbix returned the following error: {e}."
-                        self.logger.error(msg)
-                        raise SyncExternalError(msg) from e
-
-                # Create any new interfaces
-                for addition in add_ints:
-                    # If interface updates have been found: push to Zabbix
-                    self.logger.info("Host %s: Interface OUT of sync.", self.name)
-                    addition["hostid"] = host["hostid"]
-                    response = None
-                    try:
-                        # API call to Zabbix
-                        response = self.zabbix.hostinterface.create(addition)
-                        log_msg = (
-                            f"Host {self.name}: Added interface "
-                            f"with data {sanatize_log_output(addition)}."
-                        )
-                        self.logger.info(log_msg)
-                        self.create_journal_entry("info", log_msg)
-                    except APIRequestError as e:
-                        msg = f"Zabbix returned the following error: {e}."
-                        self.logger.error(msg)
-                        raise SyncExternalError(msg) from e
-                    if (
-                        response
-                        and "interfaceids" in response
-                        and len(response["interfaceids"]) == 1
-                    ):
-                        # We need this to not accidentally remove the newly created interface
-                        addition["interfaceid"] = response["interfaceids"][0]
-                    else:
-                        msg = f"Host {self.name}: Unexpected response from Zabbix while adding interface: '{addition['type']}'"
-                        self.logger.error(msg)
-                        raise SyncExternalError(msg)
-
-                if del_ints:
-                    # Any interface found in Zabbix but not NetBox will need to be removed.
-                    for interface in host["interfaces"]:
-                        n_interface = []
-                        n_interface = list(
-                            filter(
-                                lambda n_int: (
-                                    n_int["interfaceid"]
-                                    == str(interface["interfaceid"])
-                                ),
-                                interfaces,
-                            )
-                        )
-                        # No matching NetBox interface found, so we remove it.
-                        if not n_interface:
-                            self.logger.info(
-                                "Host %s: Interface OUT of sync.", self.name
-                            )
-                            response = None
-                            try:
-                                # API call to Zabbix
-                                response = self.zabbix.hostinterface.delete(
-                                    interface["interfaceid"]
-                                )
-                                err_msg = (
-                                    f"Host {self.name}: Removed interface "
-                                    f"with data {sanatize_log_output(interface)}."
-                                )
-                                self.logger.info(err_msg)
-                                self.create_journal_entry("info", err_msg)
-                            except APIRequestError as e:
-                                msg = (
-                                    f"Host {self.name}: Zabbix returned the following error "
-                                    f"while removing an interface: {e} "
-                                    f"Interface: {sanatize_log_output(interface)}."
-                                )
-                                self.logger.error(msg)
+                self._push_interface_changes(host, upd_ints, add_ints, del_ints)
             else:
                 # If no updates are found, Zabbix interface is in-sync
                 self.logger.debug("Host %s: Interface(s) in-sync.", self.name)
@@ -1290,6 +1195,121 @@ class Host(ABC):
             )
         else:
             self.logger.debug("Host %s: Template(s) in-sync.", self.name)
+
+    def _push_interface_changes(self, host, upd_ints, add_ints, del_ints):
+        """Write interface changes to Zabbix through host.update.
+
+        Zabbix 8.0 removed hostinterface.create/update/delete; host.update with
+        `interfaces` replaces them and behaves the same on every supported
+        release (6.0 and later), so there is one code path for all of them:
+        - an entry with an interfaceid updates that interface in place, so the
+          items bound to it stay bound; only the given fields change, and
+          SNMP `details` are merged rather than replaced.
+        - an entry without an interfaceid creates a new interface.
+        - an existing interface left out of the list is deleted.
+
+        Zabbix refuses the whole call if it would delete an interface that an
+        item is bound to. Deletions are therefore sent separately, one at a
+        time, after the updates and additions, so that a refused deletion is
+        logged and skipped without blocking any other change.
+        """
+        for updates in upd_ints:
+            if "type" in updates:
+                # Changing interface type not supported. Raise exception.
+                e = (
+                    f"Host {self.name}: Changing interface type to "
+                    f"{updates['type']} is not supported."
+                )
+                self.logger.error(e)
+                raise InterfaceConfigError(e)
+
+        if upd_ints or add_ints:
+            for updates in upd_ints:
+                self.logger.info(
+                    "Host %s: Interface %s OUT of sync.",
+                    self.name,
+                    updates["interfaceid"],
+                )
+            for _ in add_ints:
+                self.logger.info("Host %s: Interface OUT of sync.", self.name)
+            # Every existing interface is listed, including the ones to be
+            # deleted below: leaving one out here would delete it in this call.
+            changes = {updates["interfaceid"]: updates for updates in upd_ints}
+            payload = [
+                changes.get(z_int["interfaceid"], {"interfaceid": z_int["interfaceid"]})
+                for z_int in host["interfaces"]
+            ] + add_ints
+            try:
+                self.zabbix.host.update(hostid=host["hostid"], interfaces=payload)
+            except APIRequestError as e:
+                msg = f"Zabbix returned the following error: {e}."
+                self.logger.error(msg)
+                raise SyncExternalError(msg) from e
+            for updates in upd_ints:
+                log_msg = (
+                    f"Host {self.name}: Updated interface "
+                    f"with data {sanatize_log_output(updates)}."
+                )
+                self.logger.info(log_msg)
+                self.create_journal_entry("info", log_msg)
+            for addition in add_ints:
+                log_msg = (
+                    f"Host {self.name}: Added interface "
+                    f"with data {sanatize_log_output(addition)}."
+                )
+                self.logger.info(log_msg)
+                self.create_journal_entry("info", log_msg)
+
+        if not del_ints:
+            return
+        # The interfaces that must survive each deletion. host.update does not
+        # return the ids of interfaces it created, so read them back if needed.
+        remaining = [z_int["interfaceid"] for z_int in host["interfaces"]]
+        if add_ints:
+            try:
+                remaining = [
+                    z_int["interfaceid"]
+                    for z_int in self.zabbix.hostinterface.get(
+                        hostids=host["hostid"], output=["interfaceid"]
+                    )
+                ]
+            except APIRequestError as e:
+                msg = f"Zabbix returned the following error: {e}."
+                self.logger.error(msg)
+                raise SyncExternalError(msg) from e
+        for interface in del_ints:
+            self.logger.info("Host %s: Interface OUT of sync.", self.name)
+            keep = [i for i in remaining if i != interface["interfaceid"]]
+            if not keep:
+                # An empty list would delete every interface on the host. The
+                # interfaces NetBox wants always remain, so this means the
+                # read-back above did not return them: refuse rather than guess.
+                msg = (
+                    f"Host {self.name}: Not removing interface "
+                    f"{interface['interfaceid']}: no other interface would remain."
+                )
+                self.logger.error(msg)
+                continue
+            try:
+                self.zabbix.host.update(
+                    hostid=host["hostid"],
+                    interfaces=[{"interfaceid": i} for i in keep],
+                )
+            except APIRequestError as e:
+                msg = (
+                    f"Host {self.name}: Zabbix returned the following error "
+                    f"while removing an interface: {e} "
+                    f"Interface: {sanatize_log_output(interface)}."
+                )
+                self.logger.error(msg)
+                continue
+            remaining = keep
+            log_msg = (
+                f"Host {self.name}: Removed interface "
+                f"with data {sanatize_log_output(interface)}."
+            )
+            self.logger.info(log_msg)
+            self.create_journal_entry("info", log_msg)
 
     def create_journal_entry(self, severity, message):
         """
