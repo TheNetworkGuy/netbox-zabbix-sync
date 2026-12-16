@@ -8,7 +8,14 @@ from requests.exceptions import ConnectionError as RequestsConnectionError
 from zabbix_utils import APIRequestError
 
 from netbox_zabbix_sync.modules.core import Sync
-from tests.fakes import FakeNetBox, connect, netbox_mock, zabbix_host, zabbix_mock
+from tests.fakes import (
+    AGENT_INTERFACE,
+    FakeNetBox,
+    connect,
+    netbox_mock,
+    zabbix_host,
+    zabbix_mock,
+)
 
 # A VM only gets templates from its config context, so one without this is
 # skipped before it reaches Zabbix.
@@ -970,7 +977,9 @@ class TestVMStatusHandling(unittest.TestCase):
         )
         netbox_mock(mock_api, self.netbox, vms=[vm])
         mock_zabbix = zabbix_mock(mock_zabbix_api, hostgroup=self.EXPECTED_HOSTGROUP)
-        mock_zabbix.host.get.return_value = zabbix_host("test-vm", status="0")
+        mock_zabbix.host.get.return_value = zabbix_host(
+            "test-vm", status="0", interfaces=[AGENT_INTERFACE]
+        )
 
         syncer = Sync(self._SYNC_CFG)
         connect(syncer)
@@ -1017,7 +1026,9 @@ class TestVMStatusHandling(unittest.TestCase):
         )
         netbox_mock(mock_api, self.netbox, vms=[vm])
         mock_zabbix = zabbix_mock(mock_zabbix_api, hostgroup=self.EXPECTED_HOSTGROUP)
-        mock_zabbix.host.get.return_value = zabbix_host("test-vm", status="1")
+        mock_zabbix.host.get.return_value = zabbix_host(
+            "test-vm", status="1", interfaces=[AGENT_INTERFACE]
+        )
 
         syncer = Sync(self._SYNC_CFG)
         connect(syncer)
@@ -1109,7 +1120,9 @@ class TestVMStatusHandling(unittest.TestCase):
         )
         netbox_mock(mock_api, self.netbox, vms=[vm])
         mock_zabbix = zabbix_mock(mock_zabbix_api)
-        mock_zabbix.host.get.return_value = zabbix_host("test-vm")
+        mock_zabbix.host.get.return_value = zabbix_host(
+            "test-vm", interfaces=[AGENT_INTERFACE]
+        )
 
         syncer = Sync(self._SYNC_CFG)
         connect(syncer)
@@ -1134,7 +1147,9 @@ class TestVMStatusHandling(unittest.TestCase):
         )
         netbox_mock(mock_api, self.netbox, vms=[vm])
         mock_zabbix = zabbix_mock(mock_zabbix_api, hostgroup=self.EXPECTED_HOSTGROUP)
-        mock_zabbix.host.get.return_value = zabbix_host("test-vm", status="1")
+        mock_zabbix.host.get.return_value = zabbix_host(
+            "test-vm", status="1", interfaces=[AGENT_INTERFACE]
+        )
 
         syncer = Sync(self._SYNC_CFG)
         connect(syncer)
@@ -1157,7 +1172,9 @@ class TestVMStatusHandling(unittest.TestCase):
         )
         netbox_mock(mock_api, self.netbox, vms=[vm])
         mock_zabbix = zabbix_mock(mock_zabbix_api, hostgroup=self.EXPECTED_HOSTGROUP)
-        mock_zabbix.host.get.return_value = zabbix_host("test-vm", status="0")
+        mock_zabbix.host.get.return_value = zabbix_host(
+            "test-vm", status="0", interfaces=[AGENT_INTERFACE]
+        )
 
         syncer = Sync(self._SYNC_CFG)
         connect(syncer)
