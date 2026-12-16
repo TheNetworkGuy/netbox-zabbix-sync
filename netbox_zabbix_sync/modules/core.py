@@ -333,8 +333,8 @@ class Sync:
         (e.g. after a failover), so it must never trigger a removal.
         """
         return bool(
-            self.config["clustering"]
-            and device.is_cluster()
+            device.is_cluster()
+            and device.manage_cluster()
             and device.get_cluster_master() != device.id
         )
 
@@ -640,7 +640,7 @@ class Sync:
                         device.name,
                     )
                     continue
-                if device.is_cluster() and self.config["clustering"]:
+                if device.is_cluster() and device.manage_cluster():
                     if device.promote_primary_device():
                         self.logger.info(
                             "Host %s: is part of cluster and primary.", device.name

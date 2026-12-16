@@ -32,9 +32,7 @@ class TestHostInit(unittest.TestCase):
         """Device name with special characters triggers NETBOX_ID renaming."""
         nb = self.netbox.device("test-devïce", id=123)
 
-        with patch("netbox_zabbix_sync.modules.host.search") as mock_search:
-            mock_search.return_value = True
-            device = physical_device(nb)
+        device = physical_device(nb)
 
         self.assertEqual(device.name, "NETBOX_ID123")
         self.assertEqual(device.visible_name, "test-devïce")

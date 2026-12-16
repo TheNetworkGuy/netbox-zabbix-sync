@@ -16,6 +16,31 @@ PROXY_GROUPS_MINIMUM_VERSION = 7.0
 HOST_GROUPS_NAMING_THRESHOLD = 6.0
 
 
+def get_config_context_key(config_context: dict, path: str, default: Any = None) -> Any:
+    """
+    Retrieve a value from the Zabbix section of a config context using a dot-separated path.
+
+    Args:
+        config_context (dict): The full NetBox config context of an object.
+        path (str): Dot-separated path to the desired key within the Zabbix section. Example: "clustering.enabled".
+        default (Any, optional): Value to return if the key is not found or is None. Defaults to None.
+
+    Returns:
+        Any: The value found at the specified path, or the default if not found.
+    """
+    context = config_context.get("zabbix") if isinstance(config_context, dict) else None
+    for key in path.split("."):
+        if isinstance(context, dict) and key in context:
+            context = context[key]
+        else:
+            return default
+
+    if context is None:
+        return default
+
+    return context
+
+
 def convert_recordset(recordset):
     """Converts netbox RecordSet to list of dicts."""
     recordlist = []

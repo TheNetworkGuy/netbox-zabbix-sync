@@ -525,6 +525,31 @@ class TestDeviceHandeling(unittest.TestCase):
 
     @patch("netbox_zabbix_sync.modules.core.RetryingZabbixAPI")
     @patch("netbox_zabbix_sync.modules.core.RetryingNetBoxAPI")
+    def test_removal_state_secondary_respects_clustering_override(
+        self, mock_api, mock_zabbix_api
+    ):
+        """The config_context clustering override also protects a secondary from removal."""
+        virtual_chassis = self.netbox.virtual_chassis("SW01", master=2)
+        device = self.netbox.device(
+            "SW01N0",
+            id=1,
+            status="Decommissioning",
+            custom_fields={"zabbix_hostid": 42},
+            virtual_chassis=virtual_chassis,
+            config_context={"zabbix": {"clustering": True}},
+        )
+        netbox_mock(mock_api, self.netbox, devices=[device])
+        mock_zabbix = zabbix_mock(mock_zabbix_api)
+        mock_zabbix.host.get.return_value = [{"hostid": "42"}]
+
+        syncer = Sync({"clustering": False})
+        connect(syncer)
+        syncer.start()
+
+        mock_zabbix.host.delete.assert_not_called()
+
+    @patch("netbox_zabbix_sync.modules.core.RetryingZabbixAPI")
+    @patch("netbox_zabbix_sync.modules.core.RetryingNetBoxAPI")
     def test_removal_state_primary_cluster_member_is_deleted(
         self, mock_api, mock_zabbix_api
     ):

@@ -27,6 +27,7 @@ from netbox_zabbix_sync.modules.tools import (
     PROXY_GROUPS_MINIMUM_VERSION,
     cf_to_string,
     field_mapper,
+    get_config_context_key,
     remove_duplicates,
     sanatize_log_output,
 )
@@ -149,17 +150,15 @@ class Host(ABC):
             raise SyncInventoryError(e)
 
         # Validate hostname format.
-        odd_character_list = ["ä", "ö", "ü", "Ä", "Ö", "Ü", "ß"]
+        self.name = self.name.strip()
         self.use_visible_name = False
-        if any(letter in self.name for letter in odd_character_list) or bool(
-            search("[\u0400-\u04ff]", self.name)
-        ):
+        if not search("^[a-zA-Z0-9 _-]+$", self.name):
             self.name = f"NETBOX_ID{self.id}"
-            self.visible_name = self.nb.name
+            self.visible_name = str(self.nb.name).strip()
             self.use_visible_name = True
             self.logger.info(
-                "Host %s contains special characters."
-                "Using %s as name for the NetBox object and using %s as visible name in Zabbix.",
+                "Host %s contains special characters. "
+                "Using '%s' as name for the NetBox object and using '%s' as visible name in Zabbix.",
                 self.visible_name,
                 self.name,
                 self.visible_name,
@@ -196,27 +195,20 @@ class Host(ABC):
                 self.oob_dns = self.nb.oob_ip.dns_name
 
         # Override with Config Context if set
-        if "zabbix" in self.config_context:
-            if (
-                "interface_ip" in self.config_context["zabbix"]
-                and self.config_context["zabbix"]["interface_ip"]
-            ):
-                self.ip = self.config_context["zabbix"]["interface_ip"]
-            if (
-                "interface_dns" in self.config_context["zabbix"]
-                and self.config_context["zabbix"]["interface_dns"]
-            ):
-                self.dns = self.config_context["zabbix"]["interface_dns"]
-            if (
-                "oob_interface_ip" in self.config_context["zabbix"]
-                and self.config_context["zabbix"]["oob_interface_ip"]
-            ):
-                self.oob_ip = self.config_context["zabbix"]["oob_interface_ip"]
-            if (
-                "oob_interface_dns" in self.config_context["zabbix"]
-                and self.config_context["zabbix"]["oob_interface_dns"]
-            ):
-                self.oob_dns = self.config_context["zabbix"]["oob_interface_dns"]
+        if interface_ip := get_config_context_key(self.config_context, "interface_ip"):
+            self.ip = interface_ip
+        if interface_dns := get_config_context_key(
+            self.config_context, "interface_dns"
+        ):
+            self.dns = interface_dns
+        if oob_interface_ip := get_config_context_key(
+            self.config_context, "oob_interface_ip"
+        ):
+            self.oob_ip = oob_interface_ip
+        if oob_interface_dns := get_config_context_key(
+            self.config_context, "oob_interface_dns"
+        ):
+            self.oob_dns = oob_interface_dns
 
         # Fail if no IP or DNS was set
         if not (self.ip or self.oob_ip or self.dns or self.oob_dns):
@@ -254,7 +246,9 @@ class Host(ABC):
             self.hostgroups.append(full_hostgroup)
 
         # Generate hostgroups from config context
-        if hostgroup_context := self.config_context.get("zabbix", {}).get("hostgroup"):
+        if hostgroup_context := get_config_context_key(
+            self.config_context, "hostgroup"
+        ):
             if isinstance(hostgroup_context, list):
                 for template in hostgroup_context:
                     self.hostgroups.append(hg.generate(template))
@@ -313,22 +307,17 @@ class Host(ABC):
 
     def _get_templates_context(self) -> list[str]:
         """Get Zabbix templates from the device context"""
-        if "zabbix" not in self.config_context:
-            e = (
-                f"Host {self.name}: Key 'zabbix' not found in config "
-                "context for template lookup"
-            )
-            raise TemplateError(e)
-        if "templates" not in self.config_context["zabbix"]:
+        templates = get_config_context_key(self.config_context, "templates")
+        if templates is None:
             e = (
                 f"Host {self.name}: Key 'templates' not found in config "
                 "context 'zabbix' for template lookup"
             )
             raise TemplateError(e)
         # Check if format is list or string.
-        if isinstance(self.config_context["zabbix"]["templates"], str):
-            return [self.config_context["zabbix"]["templates"]]
-        return self.config_context["zabbix"]["templates"]
+        if isinstance(templates, str):
+            return [templates]
+        return templates
 
     def set_inventory(self, nbdevice: Record) -> bool:
         """Set host inventory"""
@@ -546,12 +535,8 @@ class Host(ABC):
             "oem": 5,
         }
         # See if IPMI is defined in Config Context
-        if (
-            "zabbix" in self.nb.config_context
-            and "ipmi" in self.nb.config_context["zabbix"]
-        ):
-            ipmi = self.nb.config_context["zabbix"]["ipmi"]
-
+        ipmi = get_config_context_key(self.config_context, "ipmi")
+        if ipmi is not None:
             # Check for IPMI user
             if ipmi.get("username"):
                 self.ipmi["username"] = ipmi.get("username")
@@ -658,12 +643,8 @@ class Host(ABC):
                     )
 
             # Otherwise check if the proxy is configured in NetBox CC
-            if (
-                not proxy_name
-                and "zabbix" in self.nb.config_context
-                and proxy_type in self.nb.config_context["zabbix"]
-            ):
-                proxy_name = self.nb.config_context["zabbix"][proxy_type]
+            if not proxy_name:
+                proxy_name = get_config_context_key(self.config_context, proxy_type)
 
             # If a proxy name was found, loop through all proxies to find a match
             if proxy_name:

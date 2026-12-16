@@ -11,6 +11,7 @@ from netbox_zabbix_sync.modules.tools import (
     extend_ips,
     fetch_ips,
     field_mapper,
+    get_config_context_key,
     jinjafy_config_context,
     sanatize_log_output,
 )
@@ -432,3 +433,36 @@ def test_extend_ips_uses_the_lookup_and_fetches_the_rest():
     assert host.primary_ip is full
     known.full_details.assert_not_called()
     unknown.full_details.assert_called_once()
+
+
+class TestGetConfigContextKey:
+    @pytest.mark.parametrize(
+        ("config_context", "path", "expected"),
+        [
+            ({"zabbix": {"clustering": True}}, "clustering", True),
+            ({"zabbix": {"clustering": False}}, "clustering", False),
+            ({"zabbix": {"ipmi": {"username": "admin"}}}, "ipmi.username", "admin"),
+            ({"zabbix": {"templates": ["a", "b"]}}, "templates", ["a", "b"]),
+            ({"zabbix": {"description": ""}}, "description", ""),
+        ],
+    )
+    def test_returns_value(self, config_context, path, expected):
+        assert get_config_context_key(config_context, path) == expected
+
+    @pytest.mark.parametrize(
+        ("config_context", "path"),
+        [
+            ({}, "clustering"),
+            ({"zabbix": {}}, "clustering"),
+            ({"zabbix": None}, "clustering"),
+            ({"zabbix": "not a dict"}, "clustering"),
+            ({"zabbix": {"clustering": None}}, "clustering"),
+            ({"zabbix": {"ipmi": {}}}, "ipmi.username"),
+            ({"zabbix": {"ipmi": "admin"}}, "ipmi.username"),
+            ({"zabbix": {"ipmi": ["username"]}}, "ipmi.username"),
+            ({"other": {"clustering": True}}, "clustering"),
+        ],
+    )
+    def test_returns_default_when_missing(self, config_context, path):
+        assert get_config_context_key(config_context, path) is None
+        assert get_config_context_key(config_context, path, "fallback") == "fallback"
