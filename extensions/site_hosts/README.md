@@ -40,6 +40,7 @@ extensions = {
 | `SITE_FILTER`       | `{}`    | Filter for the NetBox sites, like `nb_device_filter`. |
 | `SITE_MAPPING`      | see below | How a site becomes a Zabbix host. Merged on top of the default mapping, key by key. |
 | `CREATE_HOSTGROUPS` | `True`  | Create host groups that do not exist in Zabbix yet. |
+| `INVENTORY_MODE`    | `"automatic"` | Inventory mode of the site hosts: `disabled`, `manual` or `automatic`. With `disabled`, the `inventory` of the mapping is ignored. |
 
 ### Site mapping
 
@@ -56,7 +57,7 @@ config context rendering.
 | `templates` |                   | Template name or list of template names. |
 | `tags`      |                   | `{tag: value}`. A list of values creates the tag once per value. |
 | `macros`    |                   | `{macro: value}`, or `{macro: {"value": ..., "type": "text\|secret\|vault", "description": ...}}`. |
-| `inventory` |                   | `{inventory field: value}`. Sets the inventory mode to manual if it was disabled. |
+| `inventory` |                   | `{inventory field: value}`. Not set when `INVENTORY_MODE` is `disabled`. In `automatic` mode, do not map fields that template items populate: Zabbix overwrites them, and the next sync sets them back. |
 
 A site whose mapping fails to render, or names a template or host group that
 does not exist (and is not created), is skipped with a log message.
@@ -66,7 +67,7 @@ does not exist (and is not created), is skipped with a log message.
 A site is linked to its Zabbix host by the technical host name. Every run, the
 host of each site is created when it does not exist, and otherwise updated with
 only the fields that differ: visible name, host groups, templates, tags,
-usermacros and inventory. Templates that are no longer in the mapping are
+usermacros, inventory mode and inventory. Templates that are no longer in the mapping are
 unlinked and cleared.
 
 Only the hosts of the synced sites are touched: removing a site, or filtering

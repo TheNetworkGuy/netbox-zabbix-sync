@@ -29,8 +29,8 @@ DEFAULT_SITE_MAPPING: dict[str, Any] = {
 }
 
 MACRO_TYPES = {"text": "0", "secret": "1", "vault": "2"}
-INVENTORY_DISABLED = "-1"
-INVENTORY_MANUAL = 0
+INVENTORY_MODES = {"disabled": -1, "manual": 0, "automatic": 1}
+INVENTORY_DISABLED = INVENTORY_MODES["disabled"]
 
 
 @dataclass(frozen=True)
@@ -39,15 +39,40 @@ class SiteHostSettings:
     SITE_FILTER: dict[str, Any] = field(default_factory=dict)
     SITE_MAPPING: dict[str, Any] = field(default_factory=dict)
     CREATE_HOSTGROUPS: bool = True
+    INVENTORY_MODE: str = "automatic"
 
     @classmethod
     def from_dict(cls, settings: dict[str, Any], logger: Logger) -> "SiteHostSettings":
         names = {f.name for f in fields(cls)}
         if unknown := sorted(set(settings) - names):
             logger.warning("Site hosts: ignoring unknown setting(s) %s.", unknown)
-        return cls(
-            **{k: v for k, v in settings.items() if k in names and v is not None}
-        )
+        values = {k: v for k, v in settings.items() if k in names and v is not None}
+        if "INVENTORY_MODE" in values:
+            mode = str(values["INVENTORY_MODE"]).strip().lower()
+            if mode not in INVENTORY_MODES:
+                logger.warning(
+                    "Site hosts: unknown INVENTORY_MODE '%s', expected one of %s. "
+                    "Using '%s'.",
+                    values["INVENTORY_MODE"],
+                    list(INVENTORY_MODES),
+                    cls.INVENTORY_MODE,
+                )
+                mode = cls.INVENTORY_MODE
+            values["INVENTORY_MODE"] = mode
+        result = cls(**values)
+        if result.inventory_mode == INVENTORY_DISABLED and result.mapping.get(
+            "inventory"
+        ):
+            logger.warning(
+                "Site hosts: INVENTORY_MODE is 'disabled', ignoring the inventory "
+                "in SITE_MAPPING."
+            )
+        return result
+
+    @property
+    def inventory_mode(self) -> int:
+        """The Zabbix inventory_mode value of INVENTORY_MODE."""
+        return INVENTORY_MODES[self.INVENTORY_MODE]
 
     @property
     def mapping(self) -> dict[str, Any]:
@@ -148,14 +173,23 @@ class SiteHost:
     templates: list[str]
     tags: list[dict[str, str]]
     macros: list[dict[str, str]]
+    inventory_mode: int
     inventory: dict[str, str]
 
     @classmethod
-    def from_mapping(cls, site: Record, mapping: dict[str, Any]) -> "SiteHost":
+    def from_mapping(
+        cls,
+        site: Record,
+        mapping: dict[str, Any],
+        inventory_mode: int = INVENTORY_MODES["automatic"],
+    ) -> "SiteHost":
         host = str(mapping.get("host") or "").strip()
         inventory = mapping.get("inventory") or {}
         if not isinstance(inventory, dict):
             raise ValueError("'inventory' must be a dictionary of inventory fields")
+        if inventory_mode == INVENTORY_DISABLED:
+            # A host without inventory cannot have inventory fields.
+            inventory = {}
         return cls(
             site=site,
             host=host,
@@ -164,6 +198,7 @@ class SiteHost:
             templates=_names(mapping.get("templates")),
             tags=_tags(mapping.get("tags") or {}),
             macros=_macros(mapping.get("macros") or {}),
+            inventory_mode=inventory_mode,
             inventory={
                 str(k): "" if v is None else str(v) for k, v in inventory.items()
             },
@@ -177,9 +212,9 @@ class SiteHost:
             "templates": [{"templateid": templateid} for templateid in templateids],
             "tags": self.tags,
             "macros": self.macros,
+            "inventory_mode": self.inventory_mode,
         }
         if self.inventory:
-            params["inventory_mode"] = INVENTORY_MANUAL
             params["inventory"] = self.inventory
         return params
 
@@ -208,9 +243,10 @@ class SiteHost:
         if _comparable_macros(current["macros"]) != _comparable_macros(self.macros):
             changes["macros"] = self.macros
 
+        if str(current["inventory_mode"]) != str(self.inventory_mode):
+            changes["inventory_mode"] = self.inventory_mode
+
         if self.inventory:
-            if str(current["inventory_mode"]) == INVENTORY_DISABLED:
-                changes["inventory_mode"] = INVENTORY_MANUAL
             # Zabbix sends a list when inventory is disabled.
             current_inventory = current.get("inventory") or {}
             if not isinstance(current_inventory, dict) or any(
@@ -264,7 +300,9 @@ class SiteHostExtension(BaseExtension):
                     environment,
                     {"site": site, "site_group_traversed": self._site_group_traversed(site.group), "nb": self._netbox},
                 )
-                host = SiteHost.from_mapping(site, mapping)
+                host = SiteHost.from_mapping(
+                    site, mapping, self.settings.inventory_mode
+                )
             except (TemplateError, ValueError) as e:
                 self._logger.error("Site %s: invalid SITE_MAPPING: %s", site.name, e)
                 continue
