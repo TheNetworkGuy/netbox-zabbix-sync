@@ -55,6 +55,17 @@ To run against NetBox and Zabbix instances you already have, set:
 With `FUNC_NETBOX_URL` set to an empty value the tests are skipped rather than
 failed.
 
+Two things the suite assumes of such a stack:
+
+- **NetBox holds test data only.** The fresh Zabbix hands out host IDs that a
+  copied production NetBox may already hold in a unique `zabbix_hostid`, and the
+  write-back then fails.
+- **NetBox 4.7+ runs an RQ worker** (the compose stack's `netbox-worker`). A
+  custom field with a default, created on an instance with more objects than
+  `BULK_UPDATE_CHUNK_SIZE` (5000), stays offline until a background job has
+  backfilled it. The seed waits for that job and fails after three minutes if
+  no worker picks it up.
+
 ## Changing versions
 
 The image tags come from `NETBOX_TAG` and `ZABBIX_TAG`. They are literal Docker

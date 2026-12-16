@@ -18,6 +18,8 @@ come from the ``device_factory`` fixture, so each test can be isolated to its
 own device via ``Sync.start(device_filter=...)``.
 """
 
+import time
+
 # The default hostgroup_format is "site/manufacturer/role", so a device needs
 # all three of these set or the sync skips it without syncing anything.
 SITE_NAME = "AMS-01"
@@ -288,12 +290,52 @@ def seed_custom_fields(nb) -> dict:
             "description": "Runbook for this host.",
         },
     ]
-    for definition in definitions:
+    fields = [
         _get_or_create(
             nb.extras.custom_fields, {"name": definition["name"]}, definition
         )
+        for definition in definitions
+    ]
+    _wait_until_live(nb, fields)
 
     return {"environments": environments, "compliance": compliance}
+
+
+# NetBox's CustomFieldStatusChoices.STATUS_ACTIVE. Before 4.7 there is no status
+# at all, and every field is live the moment it is created.
+CUSTOM_FIELD_LIVE = "active"
+CUSTOM_FIELD_WAIT_SECONDS = 180
+CUSTOM_FIELD_POLL_SECONDS = 1
+
+
+def _wait_until_live(nb, fields) -> None:
+    """Block until every custom field is live on the objects it is assigned to.
+
+    From NetBox 4.7 a field with a default, created where more objects exist
+    than BULK_UPDATE_CHUNK_SIZE, is taken offline ("provisioning") until a
+    background job has backfilled the default. Until then NetBox leaves it off
+    every object and refuses it in a write ("does not exist for this object
+    type"), so a test that sets it fails for a reason that has nothing to do
+    with the sync. The job needs the stack's netbox-worker to run.
+    """
+    pending = {field.id: field.name for field in fields}
+    deadline = time.monotonic() + CUSTOM_FIELD_WAIT_SECONDS
+    while True:
+        for field_id in list(pending):
+            status = getattr(nb.extras.custom_fields.get(field_id), "status", None)
+            # A Record for a choice field; absent (None) before NetBox 4.7.
+            value = getattr(status, "value", status)
+            if value in (None, CUSTOM_FIELD_LIVE):
+                del pending[field_id]
+        if not pending:
+            return
+        if time.monotonic() > deadline:
+            raise RuntimeError(
+                f"Custom fields still not live after {CUSTOM_FIELD_WAIT_SECONDS}s: "
+                f"{sorted(pending.values())}. NetBox backfills their defaults in "
+                "a background job; is the netbox-worker service running?"
+            )
+        time.sleep(CUSTOM_FIELD_POLL_SECONDS)
 
 
 def seed(nb) -> dict:

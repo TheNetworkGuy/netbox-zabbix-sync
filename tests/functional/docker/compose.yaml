@@ -37,13 +37,13 @@ services:
       retries: 20
 
   netbox:
-    image: docker.io/netboxcommunity/netbox:${NETBOX_TAG:-v4.6.10}
+    image: docker.io/netboxcommunity/netbox:${NETBOX_TAG:-v4.7.7}
     depends_on:
       netbox-postgres:
         condition: service_healthy
       netbox-redis:
         condition: service_healthy
-    environment:
+    environment: &netbox-environment
       DB_HOST: netbox-postgres
       DB_NAME: netbox
       DB_USER: netbox
@@ -74,6 +74,31 @@ services:
       interval: 5s
       timeout: 5s
       retries: 60
+
+  netbox-worker:
+    # NetBox >= 4.7 hands slow custom-field work to a background job: a field
+    # with a default, created on an instance with more objects than
+    # BULK_UPDATE_CHUNK_SIZE, stays offline ("provisioning") until the job has
+    # backfilled it. Without a worker that job never runs. The seed waits for
+    # every field to come live (seed_netbox._wait_until_live).
+    image: docker.io/netboxcommunity/netbox:${NETBOX_TAG:-v4.7.7}
+    depends_on:
+      # Not before NetBox is healthy: that service runs the migrations.
+      netbox:
+        condition: service_healthy
+    environment:
+      <<: *netbox-environment
+      SKIP_SUPERUSER: "true"
+    command:
+      - /opt/netbox/venv/bin/python
+      - /opt/netbox/netbox/manage.py
+      - rqworker
+    healthcheck:
+      test: ["CMD-SHELL", "ps -aux | grep -v grep | grep -q rqworker"]
+      start_period: 20s
+      interval: 5s
+      timeout: 5s
+      retries: 10
 
   zabbix-postgres:
     # Zabbix 7.0 only gained PG17 support in later patch releases; 16 is
