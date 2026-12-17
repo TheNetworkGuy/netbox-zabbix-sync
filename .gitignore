@@ -1,7 +1,7 @@
 *.log
 *.log.[0-9]*
 .venv
-.env
+.env*
 /config.py
 Pipfile
 Pipfile.lock

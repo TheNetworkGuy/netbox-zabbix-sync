@@ -5,6 +5,7 @@ from os import environ
 
 from netbox_zabbix_sync.modules.core import Sync
 from netbox_zabbix_sync.modules.exceptions import EnvironmentVarError
+from netbox_zabbix_sync.modules.extensions.base_extension import load_extensions
 from netbox_zabbix_sync.modules.logging import get_logger, set_log_levels, setup_logger
 from netbox_zabbix_sync.modules.settings import load_config
 
@@ -186,6 +187,9 @@ def main(arguments):
         logger.warning(
             "*EXPERIMENTAL* Features have been enabled, see https://github.com/TheNetworkGuy/netbox-zabbix-sync/wiki/Experimental-Features for more information."
         )
+
+    syncer.register_extensions(load_extensions(config.get("extensions") or {}, logger))
+
     syncer.start()
     syncer.logout()
 

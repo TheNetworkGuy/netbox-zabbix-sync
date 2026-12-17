@@ -101,6 +101,7 @@ DEFAULT_CONFIG = {
     "log_rotation": True,
     "log_console": True,
     "log_handlers": None,
+    "extensions": {},
 }
 
 
