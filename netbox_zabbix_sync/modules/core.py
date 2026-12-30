@@ -71,6 +71,20 @@ class Sync:
             combined_filter.update(method_filter)
         return combined_filter
 
+    def _filter_objects(self, endpoint, config_filter, method_filter):
+        """
+        Get the objects matching the config filter, which can be a single
+        filter or a list of filters. The results of each filter are merged
+        and objects found more than once are only returned once.
+        """
+        filters = config_filter if isinstance(config_filter, list) else [config_filter]
+        objects = {}
+        for item in filters:
+            combined = self._combine_filters(item, method_filter)
+            for obj in endpoint.filter(**combined):
+                objects.setdefault(obj.id, obj)
+        return list(objects.values())
+
     def _validate_netbox_token(self, token: str, nb_version: str) -> bool:
         """Validate the format of the NetBox token based on the NetBox version.
         :param token: The NetBox token to validate.
@@ -366,18 +380,14 @@ class Sync:
         netbox_devices = []
         netbox_vms = []
         if self.config["sync_devices"]:
-            dev_filter_combined = self._combine_filters(
-                self.config["nb_device_filter"], device_filter
-            )
-            netbox_devices = list(
-                self.netbox.dcim.devices.filter(**dev_filter_combined)
+            netbox_devices = self._filter_objects(
+                self.netbox.dcim.devices, self.config["nb_device_filter"], device_filter
             )
         if self.config["sync_vms"]:
-            vm_filter_combined = self._combine_filters(
-                self.config["nb_vm_filter"], vm_filter
-            )
-            netbox_vms = list(
-                self.netbox.virtualization.virtual_machines.filter(**vm_filter_combined)
+            netbox_vms = self._filter_objects(
+                self.netbox.virtualization.virtual_machines,
+                self.config["nb_vm_filter"],
+                vm_filter,
             )
         netbox_site_groups = convert_recordset(self.netbox.dcim.site_groups.all())
         netbox_regions = convert_recordset(self.netbox.dcim.regions.all())

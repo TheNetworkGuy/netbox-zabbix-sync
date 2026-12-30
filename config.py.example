@@ -141,6 +141,7 @@ create_hostgroups = True
 #  nb_device_filter = {"site": "HQ-AMS"} #Use a site name
 #  nb_device_filter = {"site": ["HQ-AMS", "HQ-FRA"]} #Device must be in either one of these sites
 #  nb_device_filter = {"site": "HQ-AMS", "tag": "zabbix", "role__n": ["PDU", "console-server"]} #Device must be in site HQ-AMS, have the tag zabbix and must not be part of the PDU or console-server role
+#  nb_device_filter = [{"site": "HQ-AMS"}, {"tag": "zabbix"}] #A list runs one query per filter, the results are merged and duplicates are removed
 
 # Default device filter, only get devices which have a name in NetBox:
 nb_device_filter = {"name__n": "null"}
