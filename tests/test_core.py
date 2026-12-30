@@ -286,6 +286,21 @@ class TestSyncDeviceProcessing(unittest.TestCase):
         # Verify VirtualMachine was never called
         mock_virtual_machine.assert_not_called()
 
+    def test_filter_objects_merges_filter_list_without_duplicates(self):
+        """A list of filters runs one query each and drops duplicates."""
+        first, second, third = (MagicMock(id=i) for i in (1, 2, 3))
+        endpoint = MagicMock()
+        endpoint.filter.side_effect = [[first, second], [second, third]]
+
+        result = Sync()._filter_objects(
+            endpoint, [{"site": "HQ-AMS"}, {"tag": "zabbix"}], {"status": "active"}
+        )
+
+        self.assertEqual(result, [first, second, third])
+        self.assertEqual(endpoint.filter.call_count, 2)
+        endpoint.filter.assert_any_call(site="HQ-AMS", status="active")
+        endpoint.filter.assert_any_call(tag="zabbix", status="active")
+
 
 class TestSyncZabbixVersionHandling(unittest.TestCase):
     """Test Zabbix version-specific handling."""
