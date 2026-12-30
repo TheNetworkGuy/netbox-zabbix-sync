@@ -379,9 +379,22 @@ class Sync:
             netbox_vms = list(
                 self.netbox.virtualization.virtual_machines.filter(**vm_filter_combined)
             )
-        netbox_site_groups = convert_recordset(self.netbox.dcim.site_groups.all())
-        netbox_regions = convert_recordset(self.netbox.dcim.regions.all())
-        netbox_roles = convert_recordset(self.netbox.dcim.device_roles.all())
+        # Parent objects are only needed to build nested hostgroup paths
+        netbox_site_groups = (
+            convert_recordset(self.netbox.dcim.site_groups.all())
+            if self.config["traverse_site_groups"]
+            else []
+        )
+        netbox_regions = (
+            convert_recordset(self.netbox.dcim.regions.all())
+            if self.config["traverse_regions"]
+            else []
+        )
+        netbox_roles = (
+            convert_recordset(self.netbox.dcim.device_roles.all())
+            if self.config["traverse_roles"]
+            else []
+        )
         netbox_journals = self.netbox.extras.journal_entries
         zabbix_groups = self.zabbix.hostgroup.get(  # type: ignore
             output=["groupid", "name"]

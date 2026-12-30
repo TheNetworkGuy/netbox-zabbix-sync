@@ -286,6 +286,26 @@ class TestSyncDeviceProcessing(unittest.TestCase):
         # Verify VirtualMachine was never called
         mock_virtual_machine.assert_not_called()
 
+    @patch("netbox_zabbix_sync.modules.core.RetryingZabbixAPI")
+    @patch("netbox_zabbix_sync.modules.core.RetryingNetBoxAPI")
+    def test_sync_fetches_parents_only_when_traversing(
+        self, mock_api, mock_zabbix_api
+    ):
+        """Regions, site groups and roles are fetched only if traversed."""
+        api = netbox_mock(mock_api, self.netbox)
+        zabbix_mock(mock_zabbix_api, version="6.0.0")
+
+        syncer = Sync()
+        connect(syncer)
+        syncer.config["traverse_regions"] = False
+        syncer.config["traverse_site_groups"] = False
+        syncer.config["traverse_roles"] = True
+        syncer.start()
+
+        api.dcim.regions.all.assert_not_called()
+        api.dcim.site_groups.all.assert_not_called()
+        api.dcim.device_roles.all.assert_called_once()
+
 
 class TestSyncZabbixVersionHandling(unittest.TestCase):
     """Test Zabbix version-specific handling."""
